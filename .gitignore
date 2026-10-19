@@ -1,0 +1,20 @@
+# Database
+osinter.db
+osinter.db-wal
+osinter.db-shm
+
+# Telegram sessions (contain live login credentials)
+sessions/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS
+.DS_Store
+
+# Archives / temp
+*.zip
+~$*.docx
