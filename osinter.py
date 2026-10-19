@@ -78,7 +78,7 @@ class UILogHandler(logging.Handler):
             system_logs.pop()
 
 logger = logging.getLogger("OSINTer")
-logger.setLevel(logging.INFO)@app.post("/api/ai/action")
+logger.setLevel(logging.INFO)
 logger.addHandler(UILogHandler())
 logging.getLogger("telethon").setLevel(logging.WARNING)
 
@@ -94,7 +94,6 @@ class AppAuthRequest(BaseModel): username: str; password: str
 class UserStatusReq(BaseModel): status: str
 class PhoneRequest(BaseModel): phone: str
 class CodeRequest(BaseModel): phone: str; code: str; phone_code_hash: str; password: Optional[str] = None
-class AIRequest(BaseModel): text: str; mode: Optional[str] = 'general'
 class SettingsRequest(BaseModel): hype_threshold: int
 class GroupRequest(BaseModel): group_name: str; channel_id: str; channel_name: Optional[str] = ""
 class BulkGroupRequest(BaseModel): group_name: str; channels: List[Dict[str, Any]]
@@ -1012,59 +1011,6 @@ async def save_graph(req: GraphSaveRequest, user: dict = Depends(get_current_use
         logger.error(f"Помилка збереження графа: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/ai/action")
-async def ai_action(req: AIRequest, user: dict = Depends(get_current_user)):
-    await update_stats(user['username'], 'total_ai_requests')
-    text = req.text.lower()
-    await log_action(user['username'], "Запит до ШІ", f"Режим: {req.mode}")
-    
-    if req.mode == 'query':
-        prompt = f"""Ти — професійний військовий OSINT-аналітик та експерт з баз даних.
-Твоє завдання: перетворити запит користувача на точний булевий запит для нашої внутрішньої системи моніторингу Telegram.
-
-ПРАВИЛА СИНТАКСИСУ СИСТЕМИ:
-1. Підтримувані оператори: AND, OR, NOT. Їх писати ТІЛЬКИ ВЕЛИКИМИ літерами.
-2. Оператор близькості: NEAR/N (де N - максимальна кількість слів між термінами). Наприклад: приліт NEAR/5 київ.
-3. Використовуй дужки () для групування логіки.
-4. ВАЖЛИВО: Назви "росія", "рф", "москва" тощо ЗАВЖДИ пиши з маленької літери. 
-5. Використовуй ключові слова в базовій формі (називний відмінок), додавай синоніми через OR для розширення пошуку (наприклад: (шахед OR дрон OR бпла)).
-
-Запит користувача: "{text}"
-
-Поверни результат строго у форматі JSON (без маркдауну, без блоків коду):
-{{
-  "query": "тут згенерований булевий запит",
-  "explanation": "коротке пояснення логіки запиту (1-2 речення)"
-}}"""
-    elif req.mode == 'summary':
-        prompt = f"Зроби коротке військово-аналітичне OSINT-резюме (1-2 речення) цього тексту. Текст:\n{text}"
-    
-    gemini_res, ai_err = await call_gemini(prompt, AI_KEY)
-    
-    if gemini_res: 
-        if req.mode == 'query':
-            try:
-                clean_res = gemini_res.replace('```json', '').replace('```', '').strip()
-                parsed_data = json.loads(clean_res)
-                return {"result": f"**ОПТИМАЛЬНИЙ ЗАПИТ:**\n`{parsed_data.get('query', '')}`\n\n✨ **Логіка:** {parsed_data.get('explanation', '')}"}
-            except json.JSONDecodeError:
-                return {"result": TextProcessor.normalize_text(gemini_res)}
-        else:
-            return {"result": TextProcessor.normalize_text(gemini_res)}
-
-    await asyncio.sleep(0.5) 
-    err_note = f"\n\n*(⚠️ ШІ повернув помилку: {ai_err[:150]}... Використано локальний алгоритм)*" if ai_err else ""
-    
-    if req.mode == 'query':
-        ignore_words = ['знайти', 'пошук', 'інформація', 'про', 'для', 'в', 'на', 'під', 'над']
-        words = [x for x in text.replace(',', ' ').replace('.', ' ').split() if len(x)>3 and x not in ignore_words]
-        words = ["росія" if w.lower() in ["росія", "росію", "росії"] else w for w in words]
-        words = ["рф" if w.lower() == "рф" else w for w in words]
-        if not words: return {"result": "**ОПТИМАЛЬНИЙ ЗАПИТ:**\n`росія`\n\n" + err_note}
-        return {"result": f"**ОПТИМАЛЬНИЙ ЗАПИТ:**\n`{' AND '.join(words)}`\n\n" + err_note}
-    else:
-        return {"result": f"✨ Суть: Йдеться про {' '.join(text.split()[:8])}..." + err_note}
-
 @app.websocket("/ws/live")
 async def ws_endpoint(ws: WebSocket, token: str = None):
     if not token:
@@ -1094,6 +1040,9 @@ REACT_HTML = r"""
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>OSINTer Web V2</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.26.0/cytoscape.min.js"></script>
@@ -1101,16 +1050,41 @@ REACT_HTML = r"""
       { "imports": { "react": "https://esm.sh/react@18.2.0", "react-dom/client": "https://esm.sh/react-dom@18.2.0/client", "lucide-react": "https://esm.sh/lucide-react@0.292.0" } }
     </script>
     <style>
-        body { background-color: #0f172a; color: #e2e8f0; font-family: system-ui, sans-serif; margin:0; }
-        .tab-btn { padding: 10px 14px; text-align: left; border-radius: 6px; display: flex; align-items: center; gap: 10px; transition: 0.2s; font-size: 14px; width: 100%;}
-        .tab-btn:hover { background-color: #1e293b; }
-        .tab-active { background-color: #1e293b; border-left: 4px solid #3b82f6; color: white; font-weight: 600; }
-        ::-webkit-scrollbar { width: 6px; height: 6px;}
-        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
-        #cy { width: 100%; height: 100%; background-color: #020617; border-radius: 8px;}
+        :root {
+            --accent: #3b82f6;
+            --accent-soft: #60a5fa;
+            --accent-2: #8b5cf6;
+            --bg-0: #080c17;
+            --bg-1: #0f1626;
+            --bg-2: #141c30;
+            --border-soft: rgba(148, 163, 184, 0.12);
+        }
+        * { font-family: 'Inter', system-ui, sans-serif; }
+        body {
+            background-color: var(--bg-0);
+            background-image:
+                radial-gradient(circle at 15% 0%, rgba(59,130,246,0.08) 0%, transparent 40%),
+                radial-gradient(circle at 85% 100%, rgba(139,92,246,0.06) 0%, transparent 40%);
+            background-attachment: fixed;
+            color: #e2e8f0; margin:0;
+        }
+        .font-mono, code, pre { font-family: 'JetBrains Mono', ui-monospace, monospace !important; }
+        .tab-btn { padding: 10px 14px; text-align: left; border-radius: 10px; display: flex; align-items: center; gap: 10px; transition: all 0.2s cubic-bezier(0.4,0,0.2,1); font-size: 14px; font-weight: 500; width: 100%; color: #94a3b8; position: relative;}
+        .tab-btn:hover { background-color: rgba(148,163,184,0.08); color: #e2e8f0; }
+        .tab-active { background: linear-gradient(135deg, rgba(59,130,246,0.18), rgba(59,130,246,0.04)); color: white; font-weight: 600; box-shadow: inset 0 0 0 1px rgba(59,130,246,0.25); }
+        .tab-active::before { content: ''; position: absolute; left: -16px; top: 50%; transform: translateY(-50%); width: 3px; height: 60%; background: var(--accent); border-radius: 0 3px 3px 0; box-shadow: 0 0 8px var(--accent); }
+        ::-webkit-scrollbar { width: 7px; height: 7px;}
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #2a3648; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #3b4a61; }
+        #cy { width: 100%; height: 100%; background-color: #050810; border-radius: 8px;}
         .break-all-words { word-break: break-word; overflow-wrap: break-word; }
-        .loader { border: 4px solid #1e293b; border-top: 4px solid #3b82f6; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; }
+        .loader { border: 3px solid rgba(59,130,246,0.15); border-top: 3px solid var(--accent); border-radius: 50%; width: 40px; height: 40px; animation: spin 0.9s cubic-bezier(0.5,0.1,0.5,0.9) infinite; }
         @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        @keyframes fadeInUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-fade-up { animation: fadeInUp 0.35s cubic-bezier(0.4,0,0.2,1) both; }
+        button, input, select { transition: all 0.18s cubic-bezier(0.4,0,0.2,1); }
+        button:active { transform: scale(0.97); }
     </style>
 </head>
 <body>
@@ -1282,9 +1256,6 @@ REACT_HTML = r"""
             const [archiveThreshold, setArchiveThreshold] = useState(80);
             const [selectedMsg, setSelectedMsg] = useState(null); 
             const [expandedNodes, setExpandedNodes] = useState({});
-            const [aiInput, setAiInput] = useState('');
-            const [aiResult, setAiResult] = useState('');
-            
             const [graphSelectedNode, setGraphSelectedNode] = useState(null);
             const [graphPeriod, setGraphPeriod] = useState('7d');
             const [graphLoading, setGraphLoading] = useState(false);
@@ -1671,15 +1642,6 @@ REACT_HTML = r"""
                 if(tab === 'graph') { loadStaticGraph(); }
             }, [tab]);
 
-            const askAI = async (id, text, mode) => {
-                setResults(p => (Array.isArray(p) ? p : []).map(m => m.id === id ? {...m, ai: '⏳ Запит до ШІ...'} : m));
-                try {
-                    const r = await apiFetch('/api/ai/action', {method:'POST', body:JSON.stringify({text, mode})});
-                    const d = await r.json();
-                    setResults(p => (Array.isArray(p) ? p : []).map(m => m.id === id ? {...m, ai: d.result} : m));
-                } catch(e) { setResults(p => (Array.isArray(p) ? p : []).map(m => m.id === id ? {...m, ai: '❌ Помилка: '+e.message} : m)); }
-            };
-
             const saveBookmark = async (m) => {
                 try {
                     await apiFetch('/api/bookmarks', {method:'POST', body:JSON.stringify({source: m.source||m.channel, text: m.text, link: m.link, time: m.time})});
@@ -1689,39 +1651,48 @@ REACT_HTML = r"""
 
             if (authChecking) {
                 return (
-                    <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4">
+                    <div className="min-h-screen flex flex-col items-center justify-center p-4" style={{background: 'radial-gradient(circle at 50% 40%, #121a2e 0%, #080c17 70%)'}}>
                         <div className="loader mb-4"></div>
-                        <div className="text-slate-400 font-mono animate-pulse">Перевірка безпеки...</div>
+                        <div className="text-slate-400 font-mono text-sm tracking-wide animate-pulse">Перевірка безпеки...</div>
                     </div>
                 );
             }
 
             if (!appUser) {
                 return (
-                    <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-                        <div className="bg-slate-900 border border-slate-800 p-8 rounded-xl max-w-md w-full shadow-2xl relative overflow-hidden">
-                            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-600 to-purple-600"></div>
-                            <h1 className="text-2xl font-bold text-white mb-2 flex items-center justify-center gap-2 tracking-tighter"><ShieldAlert className="text-blue-500"/> OSINTer Core</h1>
-                            <p className="text-slate-400 text-center text-sm mb-8 font-mono">Restricted Access Gateway</p>
-                            
-                            <div className="flex mb-6 bg-slate-800 rounded p-1">
-                                <button onClick={()=>{setAuthMode('login'); setAuthError(''); setAuthSuccess('');}} className={`flex-1 py-2 text-sm font-bold rounded transition ${authMode==='login'?'bg-blue-600 text-white':'text-slate-400 hover:text-white'}`}>Вхід</button>
-                                <button onClick={()=>{setAuthMode('register'); setAuthError(''); setAuthSuccess('');}} className={`flex-1 py-2 text-sm font-bold rounded transition ${authMode==='register'?'bg-blue-600 text-white':'text-slate-400 hover:text-white'}`}>Реєстрація</button>
+                    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden" style={{background: 'radial-gradient(circle at 50% 30%, #121a2e 0%, #080c17 65%)'}}>
+                        <div className="absolute inset-0 opacity-[0.07] pointer-events-none" style={{backgroundImage: 'linear-gradient(#60a5fa 1px, transparent 1px), linear-gradient(90deg, #60a5fa 1px, transparent 1px)', backgroundSize: '42px 42px'}}></div>
+                        <div className="absolute -top-24 -left-24 w-72 h-72 bg-blue-600/20 rounded-full blur-[100px] pointer-events-none"></div>
+                        <div className="absolute -bottom-24 -right-24 w-72 h-72 bg-purple-600/20 rounded-full blur-[100px] pointer-events-none"></div>
+
+                        <div className="bg-slate-900/80 backdrop-blur-xl border border-white/10 p-8 rounded-2xl max-w-md w-full shadow-2xl relative overflow-hidden animate-fade-up">
+                            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-blue-500 via-purple-500 to-blue-500 bg-[length:200%_auto] animate-pulse"></div>
+                            <div className="flex justify-center mb-4">
+                                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600/20 to-purple-600/20 border border-blue-500/30 flex items-center justify-center shadow-[0_0_25px_rgba(59,130,246,0.15)]">
+                                    <ShieldAlert className="text-blue-400" size={28}/>
+                                </div>
+                            </div>
+                            <h1 className="text-2xl font-extrabold text-white mb-1 text-center tracking-tight">OSINTer Core</h1>
+                            <p className="text-slate-500 text-center text-xs mb-8 font-mono uppercase tracking-[0.2em]">Restricted Access Gateway</p>
+
+                            <div className="flex mb-6 bg-slate-950/60 rounded-xl p-1 border border-white/5">
+                                <button onClick={()=>{setAuthMode('login'); setAuthError(''); setAuthSuccess('');}} className={`flex-1 py-2 text-sm font-bold rounded-lg transition ${authMode==='login'?'bg-blue-600 text-white shadow-lg shadow-blue-600/20':'text-slate-400 hover:text-white'}`}>Вхід</button>
+                                <button onClick={()=>{setAuthMode('register'); setAuthError(''); setAuthSuccess('');}} className={`flex-1 py-2 text-sm font-bold rounded-lg transition ${authMode==='register'?'bg-blue-600 text-white shadow-lg shadow-blue-600/20':'text-slate-400 hover:text-white'}`}>Реєстрація</button>
                             </div>
 
-                            {authError && <div className="mb-4 p-3 bg-red-900/30 border border-red-500/50 text-red-400 text-sm rounded text-center">{authError}</div>}
-                            {authSuccess && <div className="mb-4 p-3 bg-green-900/30 border border-green-500/50 text-green-400 text-sm rounded text-center">{authSuccess}</div>}
+                            {authError && <div className="mb-4 p-3 bg-red-900/30 border border-red-500/50 text-red-400 text-sm rounded-lg text-center animate-fade-up">{authError}</div>}
+                            {authSuccess && <div className="mb-4 p-3 bg-green-900/30 border border-green-500/50 text-green-400 text-sm rounded-lg text-center animate-fade-up">{authSuccess}</div>}
 
                             <div className="space-y-4">
                                 <div>
-                                    <label className="text-xs text-slate-400 font-bold mb-1 block">ЛОГІН</label>
-                                    <input value={authUsername} onChange={e=>setAuthUsername(e.target.value)} className="w-full bg-slate-800 border border-slate-700 p-3 rounded outline-none focus:border-blue-500 transition text-white" placeholder="admin" />
+                                    <label className="text-[11px] text-slate-400 font-bold mb-1.5 block tracking-wider">ЛОГІН</label>
+                                    <input value={authUsername} onChange={e=>setAuthUsername(e.target.value)} className="w-full bg-slate-950/60 border border-white/10 p-3 rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition text-white" placeholder="admin" />
                                 </div>
                                 <div>
-                                    <label className="text-xs text-slate-400 font-bold mb-1 block">ПАРОЛЬ</label>
-                                    <input type="password" value={authPassword} onChange={e=>setAuthPassword(e.target.value)} className="w-full bg-slate-800 border border-slate-700 p-3 rounded outline-none focus:border-blue-500 transition text-white" placeholder="••••••••" />
+                                    <label className="text-[11px] text-slate-400 font-bold mb-1.5 block tracking-wider">ПАРОЛЬ</label>
+                                    <input type="password" value={authPassword} onChange={e=>setAuthPassword(e.target.value)} className="w-full bg-slate-950/60 border border-white/10 p-3 rounded-xl outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition text-white" placeholder="••••••••" />
                                 </div>
-                                <button onClick={handleAuth} className="w-full bg-blue-600 hover:bg-blue-500 py-3 rounded font-bold transition shadow-[0_0_15px_rgba(37,99,235,0.2)] mt-2">
+                                <button onClick={handleAuth} className="w-full bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 py-3 rounded-xl font-bold transition shadow-[0_0_20px_rgba(37,99,235,0.3)] mt-2">
                                     {authMode === 'login' ? 'Увійти в систему' : 'Подати заявку на доступ'}
                                 </button>
                             </div>
@@ -1796,7 +1767,6 @@ REACT_HTML = r"""
                 
                 const totalMessages = adminStats.reduce((acc, curr) => acc + curr.messages, 0);
                 const totalSearches = adminStats.reduce((acc, curr) => acc + curr.searches, 0);
-                const totalAi = adminStats.reduce((acc, curr) => acc + curr.ai, 0);
 
                 return (
                     <div className="p-4 md:p-6 w-full max-w-full overflow-hidden flex flex-col h-full">
@@ -1814,7 +1784,7 @@ REACT_HTML = r"""
                         <div className="flex-1 overflow-y-auto">
                             {adminTab === 'overview' && (
                                 <div className="space-y-6">
-                                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                         <div className="bg-slate-800 border border-slate-700 p-4 rounded shadow-lg">
                                             <div className="text-slate-400 text-sm mb-1">Всього Користувачів</div>
                                             <div className="text-2xl font-bold text-white">{adminStats.length}</div>
@@ -1826,10 +1796,6 @@ REACT_HTML = r"""
                                         <div className="bg-slate-800 border border-slate-700 p-4 rounded shadow-lg">
                                             <div className="text-slate-400 text-sm mb-1">Архівних Пошуків</div>
                                             <div className="text-2xl font-bold text-green-400">{totalSearches.toLocaleString()}</div>
-                                        </div>
-                                        <div className="bg-slate-800 border border-slate-700 p-4 rounded shadow-lg">
-                                            <div className="text-slate-400 text-sm mb-1">Запитів до ШІ</div>
-                                            <div className="text-2xl font-bold text-purple-400">{totalAi.toLocaleString()}</div>
                                         </div>
                                     </div>
                                     
@@ -1843,7 +1809,6 @@ REACT_HTML = r"""
                                                         <th className="p-3">Статус</th>
                                                         <th className="p-3 text-center">Повідомлень</th>
                                                         <th className="p-3 text-center">Пошуків</th>
-                                                        <th className="p-3 text-center">AI Запитів</th>
                                                         <th className="p-3">Остання активність</th>
                                                         <th className="p-3 text-right">Управління</th>
                                                     </tr>
@@ -1865,7 +1830,6 @@ REACT_HTML = r"""
                                                                 </td>
                                                                 <td className="p-3 text-center font-mono text-blue-300">{u.messages}</td>
                                                                 <td className="p-3 text-center font-mono text-green-300">{u.searches}</td>
-                                                                <td className="p-3 text-center font-mono text-purple-300">{u.ai}</td>
                                                                 <td className="p-3 text-xs opacity-60 font-mono">{u.last_active ? u.last_active.split(' ')[0] : 'Ніколи'}</td>
                                                                 <td className="p-3 text-right">
                                                                     <div className="inline-flex gap-2 justify-end">
@@ -2352,16 +2316,8 @@ REACT_HTML = r"""
                                             <HighlightText text={m.text} matchedTasks={m.tasks} allTasks={tasks} />
                                         </div>
                                         
-                                        {m.ai ? (
-                                            <div className="mt-2 mb-4 p-3 bg-purple-900/20 border border-purple-800/50 rounded text-purple-200 text-xs md:text-sm font-mono whitespace-pre-wrap animate-in fade-in slide-in-from-top-1 break-words">
-                                                <div className="text-[10px] uppercase opacity-50 mb-1 font-bold">AI Аналіз (Gemini)</div>
-                                                {m.ai}
-                                            </div>
-                                        ) : null}
-                                        
                                         <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-slate-800">
                                             <a href={m.link} target="_blank" className="flex-1 min-w-[100px] py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-sm text-center flex justify-center items-center gap-2 font-bold transition shadow-sm break-all"><Copy size={16}/> Лінк</a>
-                                            <button onClick={()=>askAI(m.id, m.text, 'summary')} className="flex-1 min-w-[100px] py-2.5 bg-purple-900/40 hover:bg-purple-800 border border-purple-700 rounded text-sm flex justify-center items-center gap-2 font-bold transition shadow-sm"><Brain size={16}/> Суть</button>
                                             <a href={`https://api.whatsapp.com/send?text=${encodeURIComponent((m.text||'').substring(0,250)+'... \n'+m.link)}`} target="_blank" className="flex-1 min-w-[100px] py-2.5 bg-green-700 hover:bg-green-600 rounded text-sm text-center flex justify-center items-center gap-2 font-bold transition shadow-sm"><MessageCircle size={16}/> WA</a>
                                         </div>
                                     </div>
@@ -2483,40 +2439,6 @@ REACT_HTML = r"""
                 );
             };
 
-            const renderAI = () => {
-                const generate = async () => {
-                    setAiResult('⏳ Генерація...');
-                    try {
-                        const r = await apiFetch('/api/ai/action', {method:'POST', body:JSON.stringify({text: aiInput, mode: 'query'})});
-                        const d = await r.json(); setAiResult(d.result);
-                    } catch(e) { setAiResult('❌ ' + e.message); }
-                };
-                return (
-                    <div className="p-4 md:p-6 w-full h-full overflow-y-auto">
-                        <div className="max-w-3xl mx-auto">
-                            <h2 className="text-xl md:text-2xl font-bold mb-6"><Brain className="inline"/> AI Конструктор Запитів (Gemini)</h2>
-                            <div className="bg-slate-800 p-4 md:p-6 rounded border border-slate-700 space-y-4 shadow-2xl">
-                                <p className="text-sm opacity-70 leading-relaxed italic">Опишіть людською мовою те, що ви шукаєте. Система автоматично згенерує синтаксис для Live-пошуку.</p>
-                                <textarea value={aiInput} onChange={e=>setAiInput(e.target.value)} rows="4" className="w-full p-3 bg-slate-900 rounded border border-slate-700 focus:border-purple-500 outline-none transition shadow-inner placeholder:opacity-30" placeholder="Приклад: Знайди повідомлення про переміщення ТЦК у Києві, виключи офіційні сторінки..."></textarea>
-                                <button onClick={generate} className="w-full py-3 bg-purple-600 rounded font-bold transition hover:bg-purple-500 shadow-md shadow-purple-500/20 transform active:scale-[0.99]">Згенерувати запит</button>
-                                {aiResult ? (
-                                    <div className="mt-4 animate-in zoom-in-95 duration-200">
-                                        <div className="bg-slate-900 p-4 rounded border border-slate-700 whitespace-pre-wrap font-mono text-sm text-green-400 shadow-inner break-words">{aiResult}</div>
-                                        <button onClick={()=>{
-                                            const match = aiResult.match(/`([^`]+)`/);
-                                            const query = match ? match[1] : "помилка"; 
-                                            setTasks(prev => [...(Array.isArray(prev)?prev:[]), {name: "AI Запит (" + (aiInput.substring(0,10)) + ")", query: query, active: true, target: 'all', smart: true}]);
-                                            setTab('live');
-                                            setSidebarOpen(false);
-                                        }} className="mt-4 w-full py-3 bg-blue-600 rounded font-bold hover:bg-blue-500 transition shadow-lg flex justify-center items-center gap-2 shadow-blue-500/20">🚀 ПЕРЕНЕСТИ ТА ЗАПУСТИТИ В LIVE</button>
-                                    </div>
-                                ) : null}
-                            </div>
-                        </div>
-                    </div>
-                );
-            };
-
             const renderLogs = () => (
                 <div className="p-4 md:p-6 w-full flex flex-col h-[85vh]">
                     <h2 className="text-xl md:text-2xl font-bold mb-4 flex items-center gap-2"><Terminal/> Системні Логи</h2>
@@ -2539,7 +2461,7 @@ REACT_HTML = r"""
                 {id:'accounts', icon:Settings, label:'Акаунти'}, {id:'channels', icon:FolderOpen, label:'Канали'}, 
                 {id:'live', icon:Activity, label:'Live-Пошук'}, {id:'results', icon:Target, label:'Результати'},
                 {id:'graph', icon:Share2, label:'Граф Мереж'}, {id:'archive', icon:Database, label:'Архів'},
-                {id:'ai', icon:Brain, label:'AI Тригери'}, {id:'logs', icon:Terminal, label:'Логи'}
+                {id:'logs', icon:Terminal, label:'Логи'}
             ];
             
             if (appUser && appUser.role === 'admin') {
@@ -2549,13 +2471,16 @@ REACT_HTML = r"""
             return (
                 <div className="flex min-h-screen w-full relative">
                     {/* МОБІЛЬНЕ МЕНЮ (Header) */}
-                    <div className="md:hidden fixed top-0 left-0 right-0 h-14 bg-slate-900 border-b border-slate-800 flex justify-between items-center px-4 z-[60] shadow-2xl">
-                        <div className="font-bold text-lg text-blue-500 flex items-center gap-2"><ShieldAlert size={20}/> OSINTer</div>
+                    <div className="md:hidden fixed top-0 left-0 right-0 h-14 bg-slate-900/90 backdrop-blur-xl border-b border-white/10 flex justify-between items-center px-4 z-[60] shadow-2xl">
+                        <div className="font-bold text-lg text-white flex items-center gap-2">
+                            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600/30 to-purple-600/30 border border-blue-500/30 flex items-center justify-center"><ShieldAlert size={16} className="text-blue-400"/></div>
+                            OSINTer
+                        </div>
                         <div className="flex items-center gap-3">
-                            <button onClick={()=>setSoundEnabled(!soundEnabled)} className="p-2 text-slate-400">
+                            <button onClick={()=>setSoundEnabled(!soundEnabled)} className="p-2 text-slate-400 hover:text-white">
                                 {soundEnabled ? <Volume2 size={20}/> : <VolumeX size={20} className="opacity-40"/>}
                             </button>
-                            <button onClick={()=>setSidebarOpen(true)} className="p-2 bg-slate-800 rounded shadow-md"><Menu /></button>
+                            <button onClick={()=>setSidebarOpen(true)} className="p-2 bg-slate-800 rounded-lg shadow-md hover:bg-slate-700"><Menu /></button>
                         </div>
                     </div>
 
@@ -2563,31 +2488,39 @@ REACT_HTML = r"""
                     {sidebarOpen ? <div className="fixed inset-0 bg-black/70 z-[70] md:hidden backdrop-blur-sm transition-all" onClick={()=>setSidebarOpen(false)}></div> : null}
 
                     {/* SIDEBAR (Desktop & Mobile Drawer) */}
-                    <div className={`fixed top-0 bottom-0 left-0 w-64 bg-slate-900 border-r border-slate-800 p-4 flex flex-col gap-1 overflow-y-auto z-[80] transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 shadow-2xl`}>
+                    <div className={`fixed top-0 bottom-0 left-0 w-64 bg-slate-900/95 backdrop-blur-xl border-r border-white/10 p-4 flex flex-col gap-1 overflow-y-auto z-[80] transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 shadow-2xl`}>
                         <div className="flex justify-between items-center mb-8 px-2 mt-2 md:mt-0">
-                            <div className="font-bold text-xl text-blue-500 flex items-center gap-2 tracking-tighter"><ShieldAlert size={26}/> OSINTer Web</div>
+                            <div className="font-extrabold text-lg text-white flex items-center gap-2.5 tracking-tight">
+                                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600/25 to-purple-600/25 border border-blue-500/30 flex items-center justify-center shadow-[0_0_15px_rgba(59,130,246,0.12)]">
+                                    <ShieldAlert size={18} className="text-blue-400"/>
+                                </div>
+                                <div className="flex flex-col leading-none">
+                                    <span>OSINTer</span>
+                                    <span className="text-[10px] font-medium text-slate-500 tracking-[0.15em] mt-0.5">WEB CONSOLE</span>
+                                </div>
+                            </div>
                             <button onClick={()=>setSidebarOpen(false)} className="md:hidden text-slate-400 hover:text-white p-1 bg-slate-800 rounded"><X size={20}/></button>
                         </div>
                         <div className="space-y-0.5">
                             {TABS.map(t => (
                                 <button key={t.id} onClick={()=>{setTab(t.id); setSidebarOpen(false);}} className={`tab-btn group ${tab===t.id?'tab-active':''}`}>
-                                    <t.icon size={18} className={`transition-transform duration-200 group-hover:scale-110 ${tab===t.id?(t.id==='admin'?'text-purple-400':'text-blue-400'):''}`}/> 
+                                    <t.icon size={18} className={`transition-transform duration-200 group-hover:scale-110 ${tab===t.id?(t.id==='admin'?'text-purple-400':'text-blue-400'):''}`}/>
                                     <span className="flex-1">{t.label}</span>
                                     {t.id === 'results' && (Array.isArray(results)?results:[]).length > 0 ? <span className="bg-blue-600 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold animate-pulse">{(Array.isArray(results)?results:[]).length}</span> : null}
                                 </button>
                             ))}
                         </div>
-                        <div className="mt-auto pt-6 border-t border-slate-800/50">
-                            <div className="flex justify-between items-center bg-slate-950/40 p-3 rounded-xl border border-white/5">
+                        <div className="mt-auto pt-6 border-t border-white/5">
+                            <div className="flex justify-between items-center bg-slate-950/50 p-3 rounded-xl border border-white/5">
                                 <div className="text-[10px] flex flex-col gap-1 font-mono">
                                     <div className="flex items-center gap-2 text-blue-400 font-bold truncate max-w-[100px]" title={appUser ? appUser.username : ''}>
                                         <UserIcon size={12}/> {appUser ? appUser.username : 'User'}
                                     </div>
-                                    <div className="opacity-60 uppercase text-green-500">Доступ дозволено</div>
+                                    <div className="opacity-70 uppercase text-green-500 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>Доступ дозволено</div>
                                 </div>
                                 <button onClick={()=>{
                                     window.localStorage.removeItem('osinter_app_token');
-                                    setAppToken(''); 
+                                    setAppToken('');
                                     setAppUser(null);
                                 }} className="text-red-400 hover:text-red-300 transition p-2 bg-slate-800 rounded-lg hover:bg-slate-700" title="Вийти">
                                     <LogIn size={16} className="rotate-180"/>
@@ -2604,7 +2537,6 @@ REACT_HTML = r"""
                             {tab === 'live' ? renderLiveSearch() : null}
                             {tab === 'results' ? renderResults() : null}
                             {tab === 'archive' ? renderArchive() : null}
-                            {tab === 'ai' ? renderAI() : null}
                             {tab === 'admin' && appUser && appUser.role === 'admin' ? renderAdmin() : null}
                             {tab === 'graph' ? (
                                 <div className="p-4 md:p-6 w-full flex flex-col h-[calc(100vh-60px)] md:h-[calc(100vh-20px)] min-h-[500px]">
